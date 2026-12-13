@@ -33,6 +33,7 @@ import {
 } from './core.ts'
 import { createBridgeSession, type BridgeSessionCaller } from './session-create.ts'
 import type { BridgeRegistry } from './registry.ts'
+import { describeError } from './errors.ts'
 import type { SessionMonitor, MonitorConfig, MonitorEntryState, CoTRule } from './monitor.ts'
 import type { ArchivePolicy, LoopPolicy } from './config.ts'
 import type { FavoritesStore } from './favorites.ts'
@@ -319,7 +320,7 @@ function registerResume(env: BridgeEnv): void {
           createdAt: rec.header.createdAt,
         }))
       } catch (error) {
-        throw new Error('session persistence unavailable: ' + (error instanceof Error ? error.message : String(error)))
+        throw new Error('session persistence unavailable: ' + describeError(error))
       }
       const header = headers.find((h) => h.id === args.sessionId)
       if (header === undefined) {
@@ -464,7 +465,7 @@ function registerSegments(env: BridgeEnv): void {
           events = inspection.events
           live = false
         } catch (error) {
-          throw new Error(String(error))
+          throw new Error(describeError(error))
         }
       }
       const sinceSeq = typeof args.sinceSeq === 'number' && Number.isInteger(args.sinceSeq) && args.sinceSeq >= 0 ? args.sinceSeq : 0
@@ -546,7 +547,7 @@ function registerRead(env: BridgeEnv): void {
         try {
           inspection = await inspectPersistedSession(env.ctx, args.sessionId)
         } catch (error) {
-          throw new Error('cannot read session ' + JSON.stringify(args.sessionId) + ': ' + (error instanceof Error ? error.message : String(error)))
+          throw new Error('cannot read session ' + JSON.stringify(args.sessionId) + ': ' + describeError(error))
         }
         events = inspection.events
         live = false
@@ -650,7 +651,7 @@ function registerFind(env: BridgeEnv): void {
         try {
           // dsh >= 0.1.5-alpha.1：list() 返回 { header: SessionHeader, revision, ... } 快照，
           // 不再平铺 id/cwd；旧版直接返回 header 平铺字段。两者都按新形状读，向下兼容。
-          const persistence = env.ctx.sessionPersistence as unknown as { list(): Promise<readonly { header: { id: string; cwd?: string; parentSession?: string; origin?: 'subagent'; createdAt: number; agentPreset?: string } }[]> }
+          const persistence = env.ctx.sessionPersistence as unknown as { list(): Promise<readonly { header: { id: string; cwd?: string; parentSession?: string; origin?: string; createdAt: number; agentPreset?: string } }[]> }
           for (const rec of await persistence.list()) {
             const header = rec.header
             if (items.some((item) => item.sessionId === header.id)) continue
@@ -1227,7 +1228,7 @@ function registerArchive(env: BridgeEnv): void {
         await env.ctx.workspaceRegistry.archiveSession(sessionId as SessionId, stopActivity ? { stopActivity: true } : undefined)
       } catch (error) {
         const hint = stopActivity ? '' : ' (pass stopActivity: true to archive it anyway and stop its running work)'
-        throw new Error('cannot archive session ' + JSON.stringify(sessionId) + ': ' + (error instanceof Error ? error.message : String(error)) + hint)
+        throw new Error('cannot archive session ' + JSON.stringify(sessionId) + ': ' + describeError(error) + hint)
       }
       const archived = env.ctx.workspaceRegistry.archivedSessionIds.map(String)
       return asJson({ sessionId, stopActivity, archivedSessionIds: archived, totalArchived: archived.length })
@@ -1253,7 +1254,7 @@ function registerArchive(env: BridgeEnv): void {
       try {
         await env.ctx.workspaceRegistry.unarchiveSession(sessionId as SessionId)
       } catch (error) {
-        throw new Error('cannot unarchive session ' + JSON.stringify(sessionId) + ': ' + (error instanceof Error ? error.message : String(error)))
+        throw new Error('cannot unarchive session ' + JSON.stringify(sessionId) + ': ' + describeError(error))
       }
       const archived = env.ctx.workspaceRegistry.archivedSessionIds.map(String)
       return asJson({ sessionId, archivedSessionIds: archived, totalArchived: archived.length })

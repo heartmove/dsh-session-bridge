@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { WorkspaceId, type Workspace } from '@deepseek-ai/dsh-workspace'
 import type { BridgeDescendantInfo } from './handoff.ts'
+import { describeError } from './errors.ts'
 
 /** Live 会话 agent 的运行时形态（dsh-agent 公开类型较薄，用结构类型）。 */
 export interface LiveAgentLike {
@@ -63,11 +64,21 @@ export interface BridgeFindItem {
   live: boolean
   running?: boolean
   parentSession?: string
-  origin?: 'subagent'
+  origin?: BridgeSessionOrigin
   createdAt?: number
   updatedAt?: number
   agentPreset?: string
 }
+
+/**
+ * 会话来源（只做透传）。
+ *
+ * dsh 0.2.3-alpha.4 把宿主的 `SessionOrigin` 从 `'subagent'` 扩成
+ * `'subagent' | 'side'`（实验特性“侧边会话”）；桥对 origin 只透传、并按“有没有
+ * origin”区分主会话，所以这里用「已知值 + string」而不是钉死联合：上游再新增来源时，
+ * 查询结果照样把它带出来，不会因为类型检查而丢字段。
+ */
+export type BridgeSessionOrigin = 'subagent' | 'side' | (string & {})
 
 /**
  * 兼容读取不同 dsh-session 版本上的会话事件：
@@ -592,7 +603,7 @@ export async function attachSessionToWorkspace(ctx: Context, sessionId: SessionI
   } catch (error) {
     console.warn(
       `[dsh-session-bridge] failed to attach session '${sessionId}' to workspace '${workspace.id}': `
-      + (error instanceof Error ? error.message : String(error)),
+      + describeError(error),
     )
     return undefined
   }
@@ -803,7 +814,7 @@ export function collectDescendants(ctx: Context, owner: LiveAgentLike): BridgeDe
     if (lineage?.parentSession === owner.id) owned.push(candidate)
   }
   return owned.map((child) => {
-    const header = child.session.header as { origin?: 'subagent'; delegationDepth?: number }
+    const header = child.session.header as { origin?: BridgeSessionOrigin; delegationDepth?: number }
     const task = firstUserText(foldMessages(sessionEvents(child.session)))
     return {
       id: child.id,

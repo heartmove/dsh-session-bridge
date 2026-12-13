@@ -28,6 +28,7 @@ import { buildHandoffPrompt, extractTaskContext } from './handoff.ts'
 import { createBridgeSession, type BridgeSessionCaller, type CreatedBridgeSession } from './session-create.ts'
 import type { LoopPolicy } from './config.ts'
 import type { BridgeRegistry } from './registry.ts'
+import { describeError } from './errors.ts'
 
 export interface MonitorConfig {
   /** 目标主任务会话 id。 */
@@ -342,7 +343,7 @@ export class SessionMonitor {
     const timer = this.ctx as unknown as { setInterval(fn: () => void, ms: number): unknown }
     this.timer = timer.setInterval(() => {
       void this.tick().catch((error) => {
-        this.stderr('[dsh-session-bridge] monitor tick error: ' + String(error))
+        this.stderr('[dsh-session-bridge] monitor tick error: ' + describeError(error))
       })
     }, SCAN_MS)
   }
@@ -711,8 +712,8 @@ export class SessionMonitor {
         prompt: handoff,
       })
     } catch (error) {
-      entry.lastNote = '循环转移失败（保持原监控）: ' + String(error)
-      this.log(entry, 'LOOP-TRANSFER-FAILED from=' + oldId + ' error=' + String(error))
+      entry.lastNote = '循环转移失败（保持原监控）: ' + describeError(error)
+      this.log(entry, 'LOOP-TRANSFER-FAILED from=' + oldId + ' error=' + describeError(error))
       // 返回 true = 本 tick 已处理：失败后若继续往下走会撞上 stall 分支，对一个正在
       // 循环的会话再 steer 催办只会把它推得更深；下一个 tick 再按节流重试转移。
       return true

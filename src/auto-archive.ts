@@ -6,7 +6,8 @@
  *  - **没有被收藏**：本次新增的收藏标记（favorites.ts）；
  *  - **没有被指定**：配置项 autoArchiveExclude 的保留名单；另外也跳过官方置顶（pin）——
  *    置顶会话一旦被自动归档，registry 会把它的 pin 一并丢弃，违背用户“置顶”的意图；
- *  - 只归档主会话（header.origin !== 'subagent'）、只归档当前不活跃的会话、跳过已归档集合。
+ *  - 只归档主会话（header.origin 未标记；'subagent' 与 0.2.3-alpha.4 起的 'side'
+ *    侧边会话都跳过）、只归档当前不活跃的会话、跳过已归档集合。
  *
  * 调度：插件启动 60 秒后跑首轮，此后每 1 小时一轮；每次 tick 都重新读取 volatile 配置，
  * 所以设置页改“是否自动归档 / 天数 / 名单”后下一轮就生效。
@@ -20,6 +21,7 @@
 import { stat as statFile } from 'node:fs/promises'
 import type { ArchivePolicy } from './config.ts'
 import type { FavoritesStore } from './favorites.ts'
+import { describeError } from './errors.ts'
 
 /** 一轮归档的间隔：1 小时（用户要求“每一小时执行一次”）。 */
 export const AUTO_ARCHIVE_INTERVAL_MS = 3_600_000
@@ -78,6 +80,7 @@ export interface AutoArchiveDeps {
 /** 跳过原因的计数键。 */
 export type AutoArchiveSkipReason =
   | 'subagent'
+  | 'side'
   | 'archived'
   | 'favorite'
   | 'exclude'
@@ -196,8 +199,12 @@ export async function selectAutoArchiveCandidates(
       increment(skipped, 'error')
       continue
     }
-    if (snapshot.header.origin === 'subagent') {
-      increment(skipped, 'subagent')
+    // 只归档主会话：'subagent' 是子代理，'side' 是 dsh 0.2.3-alpha.4 起的侧边会话
+    // （从主会话派生的实验特性）。两者都由自己的父会话管理生命周期，自动归档会在
+    // 用户没要求的情况下把它们从会话面板里藏掉。
+    const origin = snapshot.header.origin
+    if (origin === 'subagent' || origin === 'side') {
+      increment(skipped, origin)
       continue
     }
     if (archived.has(sessionId)) {
@@ -257,10 +264,6 @@ function isActiveRefusal(error: unknown): boolean {
   return typeof message === 'string' && /the session is active|session is active/i.test(message)
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** 每小时批量归档的执行器。 */
 export class AutoArchiver {
   private readonly deps: AutoArchiveDeps
@@ -291,14 +294,14 @@ export class AutoArchiver {
     this.scheduler = scheduler
     this.intervalHandle = scheduler.setInterval(() => {
       void this.tick().catch((error: unknown) => {
-        this.log('[dsh-session-bridge] auto-archive tick error: ' + messageOf(error))
+        this.log('[dsh-session-bridge] auto-archive tick error: ' + describeError(error))
       })
     }, this.intervalMs)
     if (typeof scheduler.setTimeout === 'function') {
       this.initialHandle = scheduler.setTimeout(() => {
         this.initialHandle = undefined
         void this.tick().catch((error: unknown) => {
-          this.log('[dsh-session-bridge] auto-archive initial tick error: ' + messageOf(error))
+          this.log('[dsh-session-bridge] auto-archive initial tick error: ' + describeError(error))
         })
       }, this.initialDelayMs)
     }
@@ -346,7 +349,7 @@ export class AutoArchiver {
           scanned: 0,
           archived: [],
           skipped: {},
-          failures: [{ sessionId: '', message: 'candidate scan failed: ' + messageOf(error) }],
+          failures: [{ sessionId: '', message: 'candidate scan failed: ' + describeError(error) }],
           truncated: false,
         }
       }
@@ -362,7 +365,7 @@ export class AutoArchiver {
             increment(skipped, 'active')
             continue
           }
-          failures.push({ sessionId: candidate.sessionId, message: messageOf(error) })
+          failures.push({ sessionId: candidate.sessionId, message: describeError(error) })
           increment(skipped, 'error')
         }
       }

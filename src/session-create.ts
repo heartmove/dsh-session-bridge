@@ -25,6 +25,7 @@ import {
   type TargetCwdArgs,
 } from './core.ts'
 import type { BridgeRegistry } from './registry.ts'
+import { describeError } from './errors.ts'
 
 interface ModelSelectionRef {
   current: { provider?: string; model?: string; reasoningEffort?: string } | undefined
@@ -65,7 +66,7 @@ export function installModelSelectionCompat(
   } catch (error) {
     console.warn(
       '[dsh-session-bridge] installModelSelection failed, falling back to the agent/request hook:',
-      error instanceof Error ? error.message : String(error),
+      describeError(error),
     )
     return false
   }

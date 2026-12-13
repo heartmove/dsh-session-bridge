@@ -11,6 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { archivedEntries, foldMessages, isStalled, maxSeq, waitForReply } from '../src/core.ts'
+import { describeError } from '../src/errors.ts'
 
 let passed = 0
 let failed = 0
@@ -166,6 +167,20 @@ await test('archivedEntries: no titles at all still round-trips', () => {
 })
 
 // --- sanity -------------------------------------------------------------------
+// dsh 0.2.3-alpha.4：`ctx.emit()` 改为「跑完全部监听器再抛 AggregateError」，
+// 宿主的 session/created、session/disposed 都走 emit，所以 create/archive 的失败
+// 会变成“只说有监听器失败”的聚合错误。describeError 必须把真正的原因挖出来。
+await test('describeError unwraps AggregateError causes (dsh 0.2.3-alpha.4 emit change)', () => {
+  const nested = new AggregateError(
+    [new AggregateError([new Error('listener A exploded')]), new Error('listener B exploded'), new Error('listener B exploded')],
+    'one or more listeners of event "session/created" failed',
+  )
+  assert.equal(describeError(nested), 'listener A exploded; listener B exploded')
+  assert.equal(describeError(new AggregateError([], 'empty aggregate')), 'empty aggregate')
+  assert.equal(describeError(new Error('plain failure')), 'plain failure')
+  assert.equal(describeError('a thrown string'), 'a thrown string')
+})
+
 await test('maxSeq: empty log is -1 (anchor sentinel)', () => {
   assert.equal(maxSeq([]), -1)
   assert.equal(maxSeq(undefined), -1)

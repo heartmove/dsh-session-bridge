@@ -5,7 +5,7 @@
  * 覆盖用户口径的三条规则：
  *  - 特定天数前（严格大于；按最后活动 mtime，缺失回退 createdAt）；
  *  - 没有被收藏；
- *  - 没有被指定（autoArchiveExclude 保留名单）——另外置顶/活跃/子代理/已归档也跳过。
+ *  - 没有被指定（autoArchiveExclude 保留名单）——另外置顶/活跃/子代理/侧边会话/已归档也跳过。
  *
  * 以及运行安全：默认关闭、active 拒绝只跳过、单条失败不中断、单轮上限、dispose 清理。
  */
@@ -103,7 +103,7 @@ await test('a custom day count is honoured', async () => {
 })
 
 // ---------- 2) 排除条件 ----------
-await test('favorite / exclude / pinned / live / archived / subagent are all skipped', async () => {
+await test('favorite / exclude / pinned / live / archived / subagent / side are all skipped', async () => {
   const rows = [
     snapshot('fav', { daysAgo: 90 }),
     snapshot('excluded', { daysAgo: 90 }),
@@ -111,6 +111,9 @@ await test('favorite / exclude / pinned / live / archived / subagent are all ski
     snapshot('live', { daysAgo: 90 }),
     snapshot('archived', { daysAgo: 90 }),
     snapshot('child', { daysAgo: 90, origin: 'subagent' }),
+    // dsh 0.2.3-alpha.4 起 header.origin 多了 'side'（侧边会话）：它不是主会话，
+    // 同样不能被自动归档悄悄藏掉。
+    snapshot('side-chat', { daysAgo: 90, origin: 'side' }),
     snapshot('gone', { daysAgo: 90 }),
   ]
   const { value } = deps(rows, {
@@ -128,6 +131,7 @@ await test('favorite / exclude / pinned / live / archived / subagent are all ski
   assert.equal(selection.skipped.live, 1)
   assert.equal(selection.skipped.archived, 1)
   assert.equal(selection.skipped.subagent, 1)
+  assert.equal(selection.skipped.side, 1)
 })
 
 await test('a session without a resolvable last-activity time is skipped, not archived', async () => {

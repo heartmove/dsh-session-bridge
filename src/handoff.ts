@@ -8,7 +8,7 @@
  *
  * 纯函数：只吃事件日志与配置，不碰宿主。
  */
-import { foldMessages, liveReasoningSnapshot, type BridgeMessageRow } from './core.ts'
+import { foldMessages, liveReasoningSnapshot, type BridgeMessageRow, type BridgeSessionOrigin } from './core.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 /** 截断上限：够读懂，又不会让交接提示膨胀到挤占新会话的上下文。 */
@@ -94,7 +94,7 @@ export interface BridgeDescendantInfo {
   id: string
   status: 'running' | 'idle'
   running: boolean
-  origin?: 'subagent'
+  origin?: BridgeSessionOrigin
   delegationDepth?: number
   /** 该子代理的首条用户指令（它领到的任务）。 */
   task?: string
