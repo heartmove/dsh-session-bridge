@@ -107,6 +107,48 @@ export interface CreatedBridgeSession {
 }
 
 /**
+ * Shared agent-composition setup for create and resume. The resume path used to call
+ * agents.resume without a setup, so a resumed agent shipped uncomposed: the preset world
+ * (tools, presets) was missing and only globally registered plugins plus the cua-specific
+ * program environment survived. Mirrors the controller path: mount the saved/explicit
+ * preset, else compose from the caller's context; then install model selection (compat
+ * split for 0.2.2-alpha.3) with a request-config fallback hook.
+ */
+export function composeAgentSetup(
+  ctx: Context,
+  opts: { requestedPreset?: string; callerCtx?: Context; selection: ModelSelectionRef },
+): (agentCtx: Context) => Promise<void> {
+  // 0.2.2-alpha.3 起 `installModelSelection` 从 `(agentCtx, selection)` 变成 `(agentCtx)`；
+  // 按形参个数分流（见 installModelSelectionCompat），两种宿主都能用。
+  const installModelSelection = (agentApi as unknown as { installModelSelection?: InstallModelSelection }).installModelSelection
+  return async (agentCtx: Context) => {
+    if (opts.requestedPreset !== undefined) {
+      const presets = ctx.agentPresets as unknown as { mount(agentCtx: Context, id: string): Promise<unknown> }
+      await presets.mount(agentCtx, opts.requestedPreset)
+    } else if (opts.callerCtx !== undefined) {
+      const presets = ctx.agentPresets as unknown as { composeFrom(agentCtx: Context, parentCtx: Context): string | undefined }
+      presets.composeFrom(agentCtx, opts.callerCtx)
+    }
+    if (installModelSelectionCompat(installModelSelection, agentCtx, opts.selection)) return
+    // 兜底：只重写请求配置（模型选择拆分可接受）。
+    const hookable = agentCtx as unknown as { on(name: string, listener: (...args: unknown[]) => unknown): unknown }
+    hookable.on('agent/request', async (payload: unknown, next: unknown) => {
+      const nxt = next as () => Promise<Record<string, unknown>>
+      const resolved = await nxt()
+      const sel = opts.selection.current
+      if (sel === undefined) return resolved
+      const { reasoningEffort: _drop, ...rest } = resolved
+      return {
+        ...rest,
+        ...(sel.provider === undefined ? {} : { provider: sel.provider }),
+        ...(sel.model === undefined ? {} : { model: sel.model }),
+        ...(sel.reasoningEffort === undefined ? {} : { reasoningEffort: sel.reasoningEffort }),
+      }
+    })
+  }
+}
+
+/**
  * 创建一个真实的顶层 DSH 会话（agent + session + workspace 记账 + 桥侧登记），
  * 可选立即投递首条提示。返回的 agent 已是 live agent。
  */
@@ -131,10 +173,6 @@ export async function createBridgeSession(
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     },
   }
-  // 0.2.2-alpha.3 起 `installModelSelection` 从 `(agentCtx, selection)` 变成 `(agentCtx)`；
-  // 按形参个数分流（见 installModelSelectionCompat），两种宿主都能用。
-  const installModelSelection = (agentApi as unknown as { installModelSelection?: InstallModelSelection }).installModelSelection
-
   const sessionId = `${options.idPrefix ?? 'sb-'}${randomUUID()}`
   const agents = ctx.agents as unknown as {
     create(options: {
@@ -156,33 +194,11 @@ export async function createBridgeSession(
       ...(model !== '' ? { model } : {}),
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     },
-    setup: async (agentCtx: Context) => {
-      if (requestedPreset !== undefined) {
-        // 显式 agentPreset 就组合那一个预设。落到下面的 caller-join 会静默忽略请求：
-        // id 仍然写进 session header，而 agent 实际跑在调用方的既有组合与工具上。
-        const presets = ctx.agentPresets as unknown as { mount(agentCtx: Context, id: string): Promise<unknown> }
-        await presets.mount(agentCtx, requestedPreset)
-      } else if (caller !== undefined) {
-        const presets = ctx.agentPresets as unknown as { composeFrom(agentCtx: Context, parentCtx: Context): string | undefined }
-        presets.composeFrom(agentCtx, caller.ctx)
-      }
-      if (installModelSelectionCompat(installModelSelection, agentCtx, selection)) return
-      // 兜底：只重写请求配置（模型选择拆分可接受）。
-      const hookable = agentCtx as unknown as { on(name: string, listener: (...args: unknown[]) => unknown): unknown }
-      hookable.on('agent/request', async (payload: unknown, next: unknown) => {
-        const nxt = next as () => Promise<Record<string, unknown>>
-        const resolved = await nxt()
-        const sel = selection.current
-        if (sel === undefined) return resolved
-        const { reasoningEffort: _drop, ...rest } = resolved
-        return {
-          ...rest,
-          ...(sel.provider === undefined ? {} : { provider: sel.provider }),
-          ...(sel.model === undefined ? {} : { model: sel.model }),
-          ...(sel.reasoningEffort === undefined ? {} : { reasoningEffort: sel.reasoningEffort }),
-        }
-      })
-    },
+    setup: composeAgentSetup(ctx, {
+      ...(requestedPreset === undefined ? {} : { requestedPreset }),
+      ...(caller === undefined ? {} : { callerCtx: caller.ctx }),
+      selection,
+    }),
   })
 
   const agent = handle.agent

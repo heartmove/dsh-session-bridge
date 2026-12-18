@@ -54,7 +54,10 @@ pinning), and **auto-archive** stale sessions every hour by age.
   offline and does **not** wait for the whole turn, so you can follow a long
   agentic run step by step (chain-of-thought included when the model streams it).
 - **Resume offline sessions.** `session_bridge_resume` brings a persisted
-  session back online (idempotent); it can also override provider / model.
+  session back online (idempotent); it can also override provider / model. When
+  those are omitted it inherits them from the calling session (same semantics as
+  create), and it restores the agent preset saved in the session header so the
+  resumed agent ships fully composed.
 - **Find sessions.** `session_bridge_find` matches by title, id, workspace, or
   directory across all workspaces, returning live/running state, title, and
   working directory. Bridge-registered titles act as aliases.

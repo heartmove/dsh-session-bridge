@@ -31,7 +31,7 @@ import {
   workspaceByPath,
   workspaceBySession,
 } from './core.ts'
-import { createBridgeSession, type BridgeSessionCaller } from './session-create.ts'
+import { composeAgentSetup, createBridgeSession, type BridgeSessionCaller } from './session-create.ts'
 import type { BridgeRegistry } from './registry.ts'
 import { describeError } from './errors.ts'
 import type { SessionMonitor, MonitorConfig, MonitorEntryState, CoTRule } from './monitor.ts'
@@ -284,9 +284,9 @@ function registerResume(env: BridgeEnv): void {
     description: 'Bring an existing persisted (offline) session back online so session_bridge_send / session_bridge_wait / session_bridge_read can operate on it. Resumes by session id; the session becomes live again (same as opening it). If already live this is a no-op. Provider/model default to the session previous config.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Session id to resume (persisted log must exist).' },
-      provider: { type: 'string', description: 'Optional provider override.' },
-      model: { type: 'string', description: 'Optional model override.' },
-      reasoningEffort: { type: 'string', description: 'Optional reasoning effort override.' },
+      provider: { type: 'string', description: 'Optional provider override; when omitted, inherits the provider of the calling session.' },
+      model: { type: 'string', description: 'Optional model override; when omitted, inherits the model of the calling session.' },
+      reasoningEffort: { type: 'string', description: 'Optional reasoning effort override; when omitted, inherits it from the calling session.' },
     },
     output: {
       schema: { type: 'object', additionalProperties: true },
@@ -297,7 +297,7 @@ function registerResume(env: BridgeEnv): void {
           : 'resumed session ' + String(v.sessionId) + (typeof v.cwd === 'string' ? ' (cwd: ' + v.cwd + ')' : '')) }]
       },
     },
-    async execute(args: ResumeArgs) {
+    async execute(args: ResumeArgs, exec) {
       if (typeof args.sessionId !== 'string' || args.sessionId.trim() === '') throw new Error('invalid sessionId: expected a non-empty string')
       const existing = liveAgent(env, args.sessionId)
       if (existing !== undefined) {
@@ -310,14 +310,15 @@ function registerResume(env: BridgeEnv): void {
           running: existing.status === 'running',
         })
       }
-      let headers: readonly { id: string; cwd?: string; createdAt: number }[] = []
+      let headers: readonly { id: string; cwd?: string; createdAt: number; agentPreset?: string }[] = []
       try {
         // dsh >= 0.1.5-alpha.1：list() 返回 { header, ... } 快照；映射回平铺字段。
-        const persistence = env.ctx.sessionPersistence as unknown as { list(): Promise<readonly { header: { id: string; cwd?: string; createdAt: number } }[]> }
+        const persistence = env.ctx.sessionPersistence as unknown as { list(): Promise<readonly { header: { id: string; cwd?: string; createdAt: number; agentPreset?: string } }[]> }
         headers = (await persistence.list()).map((rec) => ({
           id: rec.header.id,
           ...(rec.header.cwd === undefined ? {} : { cwd: rec.header.cwd }),
           createdAt: rec.header.createdAt,
+          ...(rec.header.agentPreset === undefined ? {} : { agentPreset: rec.header.agentPreset }),
         }))
       } catch (error) {
         throw new Error('session persistence unavailable: ' + describeError(error))
@@ -327,13 +328,33 @@ function registerResume(env: BridgeEnv): void {
         throw new Error('session ' + JSON.stringify(args.sessionId) + ' is unknown (no live agent and no persisted log) — use session_bridge_find to locate existing sessions')
       }
       const agents = env.ctx.agents as unknown as {
-        resume(options: { resumeSessionId: string; agentOptions?: Record<string, unknown> }): Promise<{ agent: LiveAgentLike }>
+        resume(options: { resumeSessionId: string; agentOptions?: Record<string, unknown>; setup?: (agentCtx: Context) => void | Promise<void> }): Promise<{ agent: LiveAgentLike }>
       }
+      // Mirror createBridgeSession: explicit args win, then inherit the caller's request
+      // config, so a resumed session never ships without a model (issue #2's {{model}}
+      // hard-fail). The caller agent comes from the tool exec, like session_bridge_create.
+      const caller = exec.agent as LiveAgentLike | undefined
+      const callerHeader = caller?.session.requestHeader?.()
+      const providerSel = typeof args.provider === 'string' && args.provider !== '' ? args.provider : callerHeader?.config?.provider ?? ''
+      const modelSel = typeof args.model === 'string' && args.model !== '' ? args.model : callerHeader?.config?.model ?? ''
+      const reasoningSel = typeof args.reasoningEffort === 'string' && args.reasoningEffort !== '' ? args.reasoningEffort : callerHeader?.config?.reasoningEffort
       const agentOptions: Record<string, unknown> = {}
-      if (typeof args.provider === 'string' && args.provider !== '') agentOptions.provider = args.provider
-      if (typeof args.model === 'string' && args.model !== '') agentOptions.model = args.model
-      if (typeof args.reasoningEffort === 'string' && args.reasoningEffort !== '') agentOptions.reasoningEffort = args.reasoningEffort
-      const handle = await agents.resume({ resumeSessionId: args.sessionId, ...(Object.keys(agentOptions).length > 0 ? { agentOptions } : {}) })
+      if (providerSel !== '') agentOptions.provider = providerSel
+      if (modelSel !== '') agentOptions.model = modelSel
+      if (reasoningSel !== undefined) agentOptions.reasoningEffort = reasoningSel
+      const handle = await agents.resume({
+        resumeSessionId: args.sessionId,
+        ...(Object.keys(agentOptions).length > 0 ? { agentOptions } : {}),
+        // Resume must compose the agent exactly like create does: mount the saved preset,
+        // else compose from the caller. Without this the resumed agent ships uncomposed —
+        // the preset world (tools, presets) is missing and only globally registered plugins
+        // plus the cua-specific program environment survive (tools reduced to {cua}).
+        setup: composeAgentSetup(env.ctx, {
+          ...(header.agentPreset === undefined ? {} : { requestedPreset: header.agentPreset }),
+          ...(caller === undefined ? {} : { callerCtx: caller.ctx }),
+          selection: { current: { ...(providerSel !== '' ? { provider: providerSel } : {}), ...(modelSel !== '' ? { model: modelSel } : {}), ...(reasoningSel === undefined ? {} : { reasoningEffort: reasoningSel }) } },
+        }),
+      })
       const headerCwd = header.cwd
       const resumeWorkspaceId = await attachSessionToWorkspace(env.ctx, args.sessionId as SessionId, headerCwd) ?? workspaceByPath(env.ctx, headerCwd)
       env.registry.record({
