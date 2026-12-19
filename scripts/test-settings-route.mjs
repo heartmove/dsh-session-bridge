@@ -210,6 +210,21 @@ await test('a rejected connection and a non-loopback peer are refused first', as
   assert.deepEqual(harness.writes, [])
 })
 
+await test('an admitted owner Peer may write settings from the LAN; other principals may not', async () => {
+  const harness = deps()
+  const owner = response()
+  assert.equal(await handleSettingsRequest(host, harness.value, request({
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"loopGuard":false}', address: '10.1.2.3',
+  }), owner, { principal: { kind: 'owner' } }), 200)
+  assert.deepEqual(harness.writes, [{ loopGuard: false }])
+
+  const guest = response()
+  assert.equal(await handleSettingsRequest(host, harness.value, request({
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"loopGuard":true}',
+  }), guest, { principal: { kind: 'remote' } }), 403)
+  assert.equal(harness.writes.length, 1, 'a refused principal must not reach the config writer')
+})
+
 await test('the route path is stable', async () => {
   assert.equal(SETTINGS_ROUTE_PATH, '/session-bridge/settings')
 })

@@ -1,3 +1,16 @@
+# Unreleased
+
+- **fix(routes)：DSH 0.2.2-rc.2+ 上收藏与设置路由对浏览器一律 403。** `0.2.2-rc.2` 移除了
+  `connection.requestRejection`（见官方 `docs/upgrade-guide/v0.2.2-rc.2/connection-page-peer`），
+  改为 webServer 按路由 `auth`（默认 `required`）先做 Origin/Host 与登录校验，再把准入的 Peer 作为
+  handler 的第三个参数传入。`rejectionOf` 找不到 `requestRejection`，就退到「只放行回环地址」，
+  经局域网或公网访问的浏览器读写 `/session-bridge/favorites` 与 `/session-bridge/settings` 都拿到 403，
+  会话行的 ★ 与设置页加载失败（`favorites load failed` / `settings load failed`）。
+  现在 handler 收到 Peer 时按 principal 判定：`owner` 放行，其他拒绝（403）；没有 Peer 的旧宿主
+  仍走 `requestRejection`，再退到回环判定，行为不变。非破坏性：peer 与 `engines.dsh` 下限不变
+  （`>=0.1.7-0`）、锁文件不变。回归：`scripts/test-favorites.mjs`、`scripts/test-settings-route.mjs`
+  各加 1 例（owner Peer 可从局域网地址读写、非 owner principal 被拒）。
+
 # 0.9.1
 
 - **适配 DSH `0.2.3-alpha.4`（构建基线抬到 `0.2.3-alpha.4`，运行时下限仍是 `>=0.1.7-0`）。**
