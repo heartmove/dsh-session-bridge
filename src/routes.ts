@@ -8,8 +8,10 @@
  * 就是 `ctx.webServer.register()` 注册一条同源 JSON 路由。
  *
  * 安全边界与官方路由一致：
- *  - 有 `connection` 服务时走 `requestRejection(req)`（Origin/Host 信任 + 浏览器 cookie）；
- *  - 没有该服务（非 Web 组合）时只放行回环地址，绝不对局域网开放；
+ *  - DSH 0.2.2-rc.2 起路由 `auth` 默认 `required`，webServer 先做 Origin/Host 与登录校验，
+ *    再把准入的 Peer 作为第三个参数交给 handler；有 Peer 时只放行 owner；
+ *  - 更早的宿主没有 Peer，有 `connection` 服务时走 `requestRejection(req)`（Origin/Host 信任 + 浏览器 cookie）；
+ *  - 两者都没有（非 Web 组合）时只放行回环地址，绝不对局域网开放；
  *  - body 限 4 KiB、只接受 JSON、响应 `no-store`。
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -55,7 +57,16 @@ export function isLoopbackAddress(address: string | undefined): boolean {
   return value === '::1' || value === '127.0.0.1' || value.startsWith('127.') || value.startsWith('::ffff:127.')
 }
 
-function rejectionOf(host: unknown, req: IncomingLike): number | undefined {
+/** webServer 准入后交给 handler 的 Peer 的 principal 类型（没有 Peer 时为 undefined）。 */
+function admittedPrincipalKind(peer: unknown): string | undefined {
+  const principal = (peer as { principal?: { kind?: unknown } } | undefined)?.principal
+  return typeof principal?.kind === 'string' ? principal.kind : undefined
+}
+
+function rejectionOf(host: unknown, req: IncomingLike, peer?: unknown): number | undefined {
+  // DSH 0.2.2-rc.2 移除了 connection.requestRejection，改由 webServer 准入并传入 Peer。
+  const kind = admittedPrincipalKind(peer)
+  if (kind !== undefined) return kind === 'owner' ? undefined : 403
   const bag = host as { get?: (name: string) => unknown; connection?: unknown }
   const connection = (bag.get?.('connection') ?? bag.connection) as { requestRejection?: (request: unknown) => unknown } | undefined
   if (connection !== undefined && typeof connection.requestRejection === 'function') {
@@ -93,8 +104,9 @@ export async function handleFavoritesRequest(
   favorites: FavoritesStore,
   req: IncomingLike,
   res: OutgoingLike,
+  peer?: unknown,
 ): Promise<number> {
-  const rejection = rejectionOf(host, req)
+  const rejection = rejectionOf(host, req, peer)
   if (rejection !== undefined) {
     res.statusCode = rejection
     res.end()
@@ -155,8 +167,8 @@ function attachRoute(host: unknown, definitions: readonly RouteDefinition[]): vo
     const route = {
       kind: 'exact' as const,
       path: definition.path,
-      handler: (req: IncomingLike, res: OutgoingLike): void => {
-        void definition.handle(req, res).catch((error: unknown) => {
+      handler: (req: IncomingLike, res: OutgoingLike, peer?: unknown): void => {
+        void definition.handle(req, res, peer).catch((error: unknown) => {
           if (!res.statusCode || res.statusCode === 200) {
             sendJson(res, 500, { code: 'internal-error', message: error instanceof Error ? error.message : String(error) })
           }
@@ -174,7 +186,7 @@ function attachRoute(host: unknown, definitions: readonly RouteDefinition[]): vo
 /** 一条要挂载的路由：路径 + 处理函数。 */
 interface RouteDefinition {
   path: string
-  handle(req: IncomingLike, res: OutgoingLike): Promise<number>
+  handle(req: IncomingLike, res: OutgoingLike, peer?: unknown): Promise<number>
 }
 
 /** 设置页面读到的一份配置快照（全部是 volatile 字段的当前生效值）。 */
@@ -212,8 +224,9 @@ export async function handleSettingsRequest(
   deps: SettingsRouteDeps,
   req: IncomingLike,
   res: OutgoingLike,
+  peer?: unknown,
 ): Promise<number> {
-  const rejection = rejectionOf(host, req)
+  const rejection = rejectionOf(host, req, peer)
   if (rejection !== undefined) {
     res.statusCode = rejection
     res.end()
@@ -300,14 +313,14 @@ export function registerBridgeRoutes(
   const definitions: RouteDefinition[] = [
     {
       path: FAVORITES_ROUTE_PATH,
-      handle: (req, res) => handleFavoritesRequest(ctx, deps.favorites, req, res),
+      handle: (req, res, peer) => handleFavoritesRequest(ctx, deps.favorites, req, res, peer),
     },
   ]
   const settings = deps.settings
   if (settings !== undefined) {
     definitions.push({
       path: SETTINGS_ROUTE_PATH,
-      handle: (req, res) => handleSettingsRequest(ctx, settings, req, res),
+      handle: (req, res, peer) => handleSettingsRequest(ctx, settings, req, res, peer),
     })
   }
   const candidate = ctx as unknown as {

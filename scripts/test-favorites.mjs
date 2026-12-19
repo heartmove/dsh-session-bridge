@@ -275,6 +275,19 @@ await test('without a connection service only loopback peers are admitted', asyn
   })
 })
 
+await test('an admitted owner Peer is served from any address; other principals are refused', async () => {
+  // DSH 0.2.2-rc.2+：没有 requestRejection，webServer 准入后把 Peer 交给 handler。
+  await withStore(async (store) => {
+    const owner = response()
+    const ownerPeer = { principal: { kind: 'owner' } }
+    assert.equal(await handleFavoritesRequest({ get: () => undefined }, store, request({ address: '10.0.0.5' }), owner, ownerPeer), 200)
+    const guest = response()
+    const guestPeer = { principal: { kind: 'remote' } }
+    assert.equal(await handleFavoritesRequest({ get: () => undefined }, store, request({ address: '127.0.0.1' }), guest, guestPeer), 403)
+    assert.equal(guest.body, undefined)
+  })
+})
+
 /** 只注册工具的最小宿主；archiveOn 决定自动归档开关（收藏功能的总闸门）。 */
 function toolHarness(store, archiveOn) {
   const registered = new Map()
