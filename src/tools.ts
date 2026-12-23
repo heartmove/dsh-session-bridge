@@ -326,14 +326,24 @@ function registerResume(env: BridgeEnv): void {
       if (header === undefined) {
         throw new Error('session ' + JSON.stringify(args.sessionId) + ' is unknown (no live agent and no persisted log) — use session_bridge_find to locate existing sessions')
       }
-      const agents = env.ctx.agents as unknown as {
-        resume(options: { resumeSessionId: string; agentOptions?: Record<string, unknown> }): Promise<{ agent: LiveAgentLike }>
-      }
       const agentOptions: Record<string, unknown> = {}
       if (typeof args.provider === 'string' && args.provider !== '') agentOptions.provider = args.provider
       if (typeof args.model === 'string' && args.model !== '') agentOptions.model = args.model
       if (typeof args.reasoningEffort === 'string' && args.reasoningEffort !== '') agentOptions.reasoningEffort = args.reasoningEffort
-      const handle = await agents.resume({ resumeSessionId: args.sessionId, ...(Object.keys(agentOptions).length > 0 ? { agentOptions } : {}) })
+      const handle = await env.ctx.agents.resume({
+        resumeSessionId: args.sessionId as SessionId,
+        ...(Object.keys(agentOptions).length > 0 ? { agentOptions } : {}),
+        async setup(agentCtx, { session }) {
+          // 等宿主恢复会话后再读投影。创建时的 header 不含首次运行前的预设切换。
+          const presets = env.ctx.agentPresets
+          const id = typeof presets.presetForSession === 'function'
+            ? presets.presetForSession(session)
+            : session.snapshotEvents().findLast(event => event.type === 'agent-preset/selected')?.data.agentPreset
+              ?? session.header.agentPreset
+          // 未记录预设时用宿主默认值；指定预设失效则让 setup 失败，不发布缺少工具的 Agent。
+          await presets.mount(agentCtx, id ?? undefined)
+        },
+      })
       const headerCwd = header.cwd
       const resumeWorkspaceId = await attachSessionToWorkspace(env.ctx, args.sessionId as SessionId, headerCwd) ?? workspaceByPath(env.ctx, headerCwd)
       env.registry.record({

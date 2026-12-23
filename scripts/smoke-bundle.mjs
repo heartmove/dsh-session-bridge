@@ -87,6 +87,29 @@ const expected = [
 ]
 assert.deepEqual([...tools.keys()].sort(), [...expected].sort(), 'registered tool set')
 
+// The shipped resume handler must wait for the effective preset, not publish
+// a bare agent or silently restore the original header after a preset switch.
+const offline = { header: { id: 'offline', agentPreset: 'standard' }, snapshotEvents: () => [] }
+const scope = {}
+let mounted
+ctx.sessionPersistence.list = async () => [{ header: offline.header }]
+ctx.agentPresets = {
+  presetForSession(session) { assert.equal(session, offline); return 'ptc' },
+  async mount(agentCtx, id) {
+    assert.equal(agentCtx, scope)
+    await new Promise(resolve => setImmediate(resolve))
+    mounted = id
+  },
+}
+ctx.agents.resume = async ({ setup }) => {
+  const agent = { session: offline }
+  await setup(scope, agent)
+  assert.equal(mounted, 'ptc')
+  return { agent }
+}
+const resumed = await tools.get('session_bridge_resume').execute({ sessionId: 'offline' }, {})
+assert.equal(resumed.resumed, true)
+
 await assert.rejects(
   () => tools.get('session_bridge_archive').execute({ sessionId: 'busy' }, {}),
   (error) => error.message.includes('stopActivity: true'),
