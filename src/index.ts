@@ -19,7 +19,7 @@ import { registerBridgeTools, type BridgeEnv } from './tools.ts'
 import { Config, createArchivePolicy, createLoopPolicy, readValue } from './config.ts'
 import { createConfigWriter, registerLoopCommands } from './commands.ts'
 import { FavoritesStore } from './favorites.ts'
-import { AutoArchiver, type AutoArchiveRegistry, type AutoArchiveScheduler, type AutoArchiveSessionSource } from './auto-archive.ts'
+import { AutoArchiver, type AutoArchiveRegistry, type AutoArchiveSessionSource } from './auto-archive.ts'
 import { registerBridgeRoutes, type SettingsRouteDeps } from './routes.ts'
 
 /** 插件配置：循环自动中断 + 自动归档的开关与默认值（设置页表单与 /cot-loop 共用同一份）。 */
@@ -29,7 +29,7 @@ export { Config }
 export const name = 'dsh-session-bridge'
 
 /** Services required before mounting. */
-export const inject = ['sessions', 'agents', 'sessionPersistence', 'workspaceRegistry', 'agentPresets', 'tools', 'timer']
+export const inject = ['sessions', 'agents', 'sessionPersistence', 'workspaceRegistry', 'agentPresets', 'tools']
 
 /**
  * 本部署是否接受写回配置：有 `configEditor` 才能持久化（没有时设置页只展示、
@@ -73,7 +73,6 @@ export function apply(ctx: Context, config?: unknown): void {
       return agents.list().map((agent) => agent.id)
     },
   })
-  archiver.start(ctx as unknown as AutoArchiveScheduler)
   // 写回配置的能力（与 /cot-loop 共用同一条 configEditor 路径）。
   const writeConfig = createConfigWriter(ctx)
   // 设置页的数据面：读走 volatile 引用（实时生效值），写走 configEditor。
@@ -101,4 +100,6 @@ export function apply(ctx: Context, config?: unknown): void {
     archiver.dispose()
     monitor.dispose()
   })
+  // Cordis 的 timer / std:timer 名称和取消协议不同，统一使用 Node 定时器，由上面的 effect 清理。
+  archiver.start(globalThis)
 }

@@ -20,6 +20,7 @@ import { registerBridgeTools } from '../src/tools.ts'
 
 let passed = 0
 let failed = 0
+const monitors = []
 
 async function test(name, fn) {
   try {
@@ -30,6 +31,8 @@ async function test(name, fn) {
     failed += 1
     console.error('FAIL ' + name)
     console.error('     ' + (error instanceof Error ? error.message : String(error)))
+  } finally {
+    for (const monitor of monitors.splice(0)) monitor.dispose()
   }
 }
 
@@ -114,13 +117,12 @@ function harness(options = {}) {
     workspaceRegistry: { list: () => [], resolveByPath: async () => undefined, get: () => undefined },
     agentPresets: { composeFrom: () => undefined, mount: async () => undefined },
     sessionPersistence: { open: async () => { throw new Error('not used') } },
-    setInterval: () => 0,
-    clearInterval: () => {},
     effect: () => {},
   }
   const registry = { record() {}, touch() {}, all: async () => [], load: async () => {}, persist: async () => {} }
   const logFile = join(tmpdir(), 'dsh-session-bridge-loop-' + String(process.pid) + '-' + Math.random().toString(16).slice(2) + '.log')
   const monitor = new SessionMonitor(ctx, registry, logFile)
+  monitors.push(monitor)
   return {
     ctx, registry, monitor, agents, roots, ownership, created, cancels, steers, followups, registered,
     addAgent,

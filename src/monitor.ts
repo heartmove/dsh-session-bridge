@@ -221,7 +221,7 @@ function dshLogFile(override: string | undefined): string {
 
 export class SessionMonitor {
   private readonly entries = new Map<string, MonitorEntryState>()
-  private timer: unknown | undefined
+  private timer: NodeJS.Timeout | undefined
   private readonly logFile: string
   // 显式字段赋值而不是 TS 参数属性：Node 的 strip-only 类型擦除不支持参数属性，
   // 而本仓库的测试就是用 node --experimental-strip-types 直接跑 src/*.ts 的。
@@ -340,8 +340,7 @@ export class SessionMonitor {
 
   private ensureTimer(): void {
     if (this.timer !== undefined) return
-    const timer = this.ctx as unknown as { setInterval(fn: () => void, ms: number): unknown }
-    this.timer = timer.setInterval(() => {
+    this.timer = setInterval(() => {
       void this.tick().catch((error) => {
         this.stderr('[dsh-session-bridge] monitor tick error: ' + describeError(error))
       })
@@ -350,8 +349,7 @@ export class SessionMonitor {
 
   private disposeTimer(): void {
     if (this.timer === undefined) return
-    const ctx = this.ctx as unknown as { clearInterval(handle: unknown): void }
-    try { ctx.clearInterval(this.timer) } catch { /* noop */ }
+    clearInterval(this.timer)
     this.timer = undefined
   }
 
