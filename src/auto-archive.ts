@@ -123,7 +123,7 @@ export interface AutoArchiveSelection {
   truncated: boolean
 }
 
-/** 定时器接口（由插件 ctx 或测试桩提供）。 */
+/** 定时器接口（由 Node 或测试桩提供）。 */
 export interface AutoArchiveScheduler {
   setInterval(callback: () => void, ms: number): unknown
   clearInterval(handle: unknown): void
