@@ -75,6 +75,12 @@ const ctx = {
 }
 
 assert.equal(typeof mod.apply, 'function', 'lib/index.js must export apply()')
+assert.ok(
+  Array.isArray(mod.inject)
+    && !mod.inject.includes('timer')
+    && !mod.inject.includes('std:timer'),
+  'the plugin must not wait on a version-specific timer service',
+)
 mod.apply(ctx)
 // BridgeRegistry.load() is fired without await; give it a tick so a failure surfaces here.
 await new Promise((done) => setTimeout(done, 50))
