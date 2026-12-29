@@ -1,3 +1,29 @@
+# Unreleased
+
+- **修复 DSH `0.4.0-rc.1` 下插件停在 `pending (waiting for service: timer)`（Issue #9）。**
+  `0.4.0-rc.1` 把 timer 服务键从 `timer` 改为 `std:timer`，且新 timer 的
+  `interval` / `timeout` 返回 disposer，不再有 `clearInterval` / `clearTimeout`。直接把 `inject`
+  换成 `std:timer` 会丢掉旧宿主，所以监控与自动归档改为使用进程内 Node 定时器（`src/timers.ts`
+  的 `TimerScheduler` / `systemTimers`），并从 `inject` 中彻底移除 timer 服务依赖。
+  `systemTimers` 对句柄调用 `unref()`，不会拖住测试进程；监控停止与插件卸载仍由既有 `ctx.effect`
+  清理 interval 和延迟的首轮归档。**运行时下限仍是 `>=0.1.7-0`，不抬也不设上界。**
+
+- **修复同一版本的第二个不兼容：`Workspace.path` 被移除。** `0.4.0-rc.1` 的 `Workspace` 只剩
+  `defaultEnvironmentId`，目录要经 `workspaceRegistry.environments.mainDirectory(id)` 读取；
+  `pnpm check:compat` 在 `src/core.ts` 的 `ws.path` 两处报 TS2339。新增 `workspaceDirectory()`
+  双路径读取：旧宿主读 `workspace.path`，新宿主读默认 environment 的 mainDirectory；
+  `resolveTargetCwd`（显式 `workspaceId`）与 `workspaceByPath`（按 cwd 反查）都改走它。
+  无法解析目录时，`resolveTargetCwd` 报 `workspace has no directory: <id>`，不再返回 `undefined`。
+
+- **回归与验证。** 新增 `scripts/test-plugin-timers.mjs`（`inject` 不含 `timer` / `std:timer`、
+  全局定时器可清除且已 `unref`）与 `scripts/test-workspace-directory.mjs`（旧 `path`、0.4
+  default environment、环境缺失三种路径）；`test-monitor-loop` 证明监控使用注入的 scheduler 而非
+  `ctx.setInterval`；`smoke-bundle` 的 ctx 桩不再提供任何 timer 方法，并在两次 apply + 卸载后断言
+  每小时 interval 与延迟首轮 timeout 均被清除。`pnpm typecheck` / `pnpm test` / `pnpm build` /
+  `pnpm smoke` / `pnpm check:compat`（针对安装中的 DSH `0.4.0-rc.1`）全绿；在隔离 `DSH_HOME`
+  安装本包 tgz 后用 DSH `0.4.0-rc.1` 启动 Web，日志不再出现 pending / did not activate，
+  认证后 `GET /session-bridge/settings` 返回 200，smoke 确认产物注册 16 个工具。
+
 # 0.9.1
 
 - **适配 DSH `0.2.3-alpha.4`（构建基线抬到 `0.2.3-alpha.4`，运行时下限仍是 `>=0.1.7-0`）。**

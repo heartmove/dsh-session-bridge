@@ -549,6 +549,28 @@ export interface TargetCwdArgs {
 }
 
 /**
+ * 读取一个 Workspace 的目录，兼容两代 DSH：
+ * - DSH <= 0.3 的 Workspace 直接带 `path`；
+ * - DSH 0.4 起 Workspace 不再带目录，目录由默认 environment 决定，通过
+ *   `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 读取。
+ */
+export function workspaceDirectory(ctx: Context, workspace: Workspace): string | undefined {
+  const legacy = workspace as unknown as { path?: unknown }
+  if (typeof legacy.path === 'string' && legacy.path !== '') return legacy.path
+  const envId = (workspace as unknown as { defaultEnvironmentId?: unknown }).defaultEnvironmentId
+  const environments = (ctx.workspaceRegistry as unknown as {
+    environments?: { mainDirectory?: (id: unknown) => string }
+  }).environments
+  if (envId === undefined || typeof environments?.mainDirectory !== 'function') return undefined
+  try {
+    const directory = environments.mainDirectory(envId)
+    return typeof directory === 'string' && directory !== '' ? directory : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * 解析目标工作目录：workspaceId（注册表）> cwd（绝对路径/任意拼写）> 调用者会话 cwd。
  * 跨工作区由 workspaceId / cwd 任意指定实现。
  */
@@ -556,7 +578,9 @@ export async function resolveTargetCwd(ctx: Context, callerCwd: string | undefin
   if (typeof args.workspaceId === 'string' && args.workspaceId !== '') {
     const ws = ctx.workspaceRegistry.get(WorkspaceId(args.workspaceId))
     if (ws === undefined) throw new Error(`workspace not found: ${args.workspaceId}`)
-    return ws.path
+    const directory = workspaceDirectory(ctx, ws)
+    if (directory === undefined) throw new Error(`workspace has no directory: ${args.workspaceId}`)
+    return directory
   }
   if (typeof args.cwd === 'string' && args.cwd.trim() !== '') return args.cwd.trim()
   if (callerCwd !== undefined && callerCwd !== '') return callerCwd
@@ -576,7 +600,7 @@ export function workspaceBySession(ctx: Context): ReadonlyMap<string, string> {
 export function workspaceByPath(ctx: Context, cwd: string | undefined): string | undefined {
   if (cwd === undefined) return undefined
   for (const ws of ctx.workspaceRegistry.list()) {
-    if (ws.path === cwd) return ws.id
+    if (workspaceDirectory(ctx, ws) === cwd) return ws.id
   }
   return undefined
 }

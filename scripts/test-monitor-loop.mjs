@@ -74,6 +74,14 @@ function harness(options = {}) {
   const steers = []
   const followups = []
   const registered = new Map()
+  const timers = { intervals: [], cleared: [] }
+  const scheduler = {
+    setInterval(callback, ms) {
+      timers.intervals.push({ callback, ms })
+      return timers.intervals.length
+    },
+    clearInterval(handle) { timers.cleared.push(handle) },
+  }
 
   function addAgent(id, opts = {}) {
     const agent = {
@@ -114,15 +122,13 @@ function harness(options = {}) {
     workspaceRegistry: { list: () => [], resolveByPath: async () => undefined, get: () => undefined },
     agentPresets: { composeFrom: () => undefined, mount: async () => undefined },
     sessionPersistence: { open: async () => { throw new Error('not used') } },
-    setInterval: () => 0,
-    clearInterval: () => {},
     effect: () => {},
   }
   const registry = { record() {}, touch() {}, all: async () => [], load: async () => {}, persist: async () => {} }
   const logFile = join(tmpdir(), 'dsh-session-bridge-loop-' + String(process.pid) + '-' + Math.random().toString(16).slice(2) + '.log')
-  const monitor = new SessionMonitor(ctx, registry, logFile)
+  const monitor = new SessionMonitor(ctx, registry, logFile, undefined, scheduler)
   return {
-    ctx, registry, monitor, agents, roots, ownership, created, cancels, steers, followups, registered,
+    ctx, registry, monitor, agents, roots, ownership, created, cancels, steers, followups, registered, timers,
     addAgent,
     registerTools() { registerBridgeTools({ ctx, registry, monitor }); return registered },
   }
@@ -382,6 +388,19 @@ await test('monitor_list renders the loop guard state', async () => {
   assert.ok(text.includes('loopGuard: on field=reasoning'), 'loop line rendered: ' + text.slice(0, 400))
   assert.ok(text.includes('transfers: 1'), 'transfer counted')
   assert.ok(text.includes('descendants=report'))
+})
+
+await test('monitor timers use the injected scheduler, not the host ctx (DSH 0.4 has no ctx.setInterval)', async () => {
+  const h = harness()
+  assert.equal('setInterval' in h.ctx, false, 'the stub ctx must not expose a timer service')
+  assert.equal(h.timers.intervals.length, 0)
+  h.monitor.start(baseConfig('main'))
+  assert.equal(h.timers.intervals.length, 1, 'start schedules exactly one scan interval')
+  assert.equal(h.timers.intervals[0].ms, 5000)
+  assert.equal(h.monitor.stop('main'), true)
+  assert.deepEqual(h.timers.cleared, [1], 'stop clears the handle through the scheduler')
+  h.monitor.dispose()
+  assert.deepEqual(h.timers.cleared, [1], 'dispose must not clear an already-cleared timer')
 })
 
 console.log('')

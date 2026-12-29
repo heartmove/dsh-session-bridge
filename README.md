@@ -3,7 +3,8 @@
 Targets DSH **0.1.7-0 and later**: both the peer ranges and `package.json`'s
 `engines.dsh` declare a floor only (`>=0.1.7-0`), never a ceiling. Since DSH
 **0.2.1-rc.1** `engines.dsh` decides alone (when present, `peerDependencies` are
-ignored), so the two state the same floor; verified against **0.2.3-alpha.4**. See
+ignored), so the two state the same floor; verified against **0.4.0-rc.1** (the
+checked-in build baseline is still 0.2.3-alpha.4). See
 [compatibility changes](CHANGELOG.md) and [AGENTS.md](./AGENTS.md) (the version
 policy is a hard rule, guarded by `pnpm test`).
 
