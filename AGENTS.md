@@ -272,9 +272,34 @@ volatile 字段仍是稳定引用——换 cordis/schemastery 版本后，`pnpm 
 `@deepseek-ai/cordis@4.2.0-alpha.3` / `@deepseek-ai/schemastery@3.20.0-alpha.3`，`check:compat` 的
 provenance 两条都 match（cordis 的 drift 提示消失）。
 
+### 0.4.0-rc.1：`timer` 服务改名 `std:timer`、`Workspace.path` 移除（实例）
+
+这两处都属于"旧宿主照常、新宿主静默失效"，所以**没有抬下限**，全部做特性探测：
+
+1. **`cordis-plugin-timer@1.4.0` 把服务 id 从 `timer` 改成 `std:timer`。** cordis 的 `inject` 按 id
+   **精确匹配**，所以 `inject: ['timer']` 会让 fiber 永远 `pending`：bundle `enabled` + `installed`、
+   `plugin_manager` 也报 `enabled: true`，但 `fiberPhase: "pending"` —— 16 个 `session_bridge_*` 工具、
+   HTTP 路由、设置页、★ 全部消失，**而启动日志不报任何错**。排查口径：`list_plugins` 里同一 profile
+   其余行都 `active`、只有本行 `pending`；最小复现是拿宿主 cordis 起两个探针插件
+   （`inject: ['timer']` 在 `std:timer` 注册前后都不触发 `apply`，`inject: ['std:timer']` 立即触发）。
+   修复方式：**别注入它**，定时器走 `src/scheduler.ts` 的 `timerOf(ctx)`（优先用混入的 helper，缺失
+   回退全局定时器；插件本来就在 `ctx.effect` 里 dispose，两条路径都不泄漏）。
+   教训：**`inject` 里的名字是运行期契约，不是类型契约**——`.d.ts` 里两种 id 都能过编译，上游给服务
+   改名时不会报错，只会让插件"安静地不存在"。
+
+2. **`Workspace` 不再有 `path`。** 目录改由 `defaultEnvironmentId` → environment 表达，读法是
+   `ctx.workspaceRegistry.environments.mainDirectory(id)`（`resolveByPath` 仍在，`attachSession` 语义
+   不变）。`pnpm typecheck` / `check:compat` 会直接报 `TS2339: Property 'path' does not exist on type
+   'Workspace'`；但 `as unknown as` 包住的调用不会报，所以**改完要再跑一次 `check:compat`**。读取统一
+   走 `src/core.ts` 的 `workspaceDirectory()`（旧 `path` → 新 `mainDirectory`，都拿不到返回 `undefined`；
+   `mainDirectory` 对未知 environment 抛错，已就地 catch，不让异常冒泡进工具调用）。
+
+回归：`scripts/test-compat-shims.mjs`（已接入 `pnpm test`）钉住定时器两条路径、目录两条来源，以及
+`inject` 数组**不得再出现 `'timer'`**。
+
 ### 验证运行中的 harness（两处安装，都要验）
 
-**① 会话里正在跑的 harness**（全局 npm / scoop 安装，本例 `0.2.2-alpha.3`）——`pnpm check:compat`
+**① 会话里正在跑的 harness**（全局 npm / scoop 安装，本例 `0.4.0-rc.1`）——`pnpm check:compat`
 的目录锚点扫的就是它（`<dsh 安装目录>\node_modules\@deepseek-ai`），所以这一侧已被 `check:compat`
 覆盖；要单独求值就直接 import 它的 `dsh-app-boot`：
 
@@ -287,15 +312,19 @@ const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 console.log(boot.getDshRuntimeVersion(), boot.evaluatePluginCompatibility(manifest) ?? 'ACCEPTED')
 ```
 
-**② 桌面版（`E:\soft\DeepSeek Harness`）**——桌面版的 DSH 包**不在 `app.asar` 里**：`0.2.0-rc.2`
-起 `resources\app.asar` 已展开成 `resources\app\`（只剩一个 `app.asar.bak`），所以闸门在
-`<app>\resources\app\dsh\node_modules\@deepseek-ai\dsh-app-boot\lib\index.js`。
-`resources\runtime\cli\bin\dsh.cmd` 那个包装脚本已经**失效**（仍按 `app.asar` 拼路径，实测
-`Cannot find module ...app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js`），
-取版本别用它，直接读 `resources\app\dsh\package.json` 的 `version`。把上面的 `gate.mjs` 指向桌面版
-那份 `dsh-app-boot` 即可。
+**② 桌面版（`E:\soft\DeepSeek Harness`）**——布局**随版本反复变，先看目录再决定怎么取**：
+`0.2.0-rc.2` 曾把 `resources\app.asar` 展开成 `resources\app\`（那时闸门在
+`<app>\resources\app\dsh\node_modules\@deepseek-ai\dsh-app-boot\lib\index.js`），
+但 `0.4.0-rc.1` 时期实测**又回到单一 `resources\app.asar`**（约 235 MB，`resources\app\` 已不存在，
+只剩 `app.asar.unpacked` / `runtime`）。这种布局下闸门没法直接 import——要么跳过桌面版、只验 scoop/CLI
+那一套，要么先把 asar 解包再指。`resources\runtime\cli\bin\dsh.cmd` 那个包装脚本早已**失效**
+（仍按 `app.asar` 拼路径，实测 `Cannot find module ...app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js`），
+取版本别用它。
 
-实测（0.8.0 的 manifest）：scoop `0.2.2-alpha.3` ✅、桌面版 `0.2.0-rc.2` ✅。
+实测（0.9.2 的 manifest）：scoop `0.4.0-rc.1` ✅——`getDshRuntimeVersion()` 返回 `0.4.0-rc.1`，
+`evaluatePluginCompatibility(manifest)` 返回 `undefined`（**0.4.0 起放行是 `undefined`，不再是 `{}`**；
+不兼容时返回 `{ name, version, runtimeVersion, requirements, exempted }` 结构化对象，
+并配套 `pluginCompatibilityWarning(issue)` 文案函数）。桌面版布局见上一条。
 
 安装日志在 `<DSH_HOME>\profiles\<profile>\.plugin-manager\logs\operation-*\pnpm.log`，被拒时会写
 `installation rejected: ... incompatible with dsh ...`——排查"装了但没生效"先看这里。

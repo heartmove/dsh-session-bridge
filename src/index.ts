@@ -19,8 +19,9 @@ import { registerBridgeTools, type BridgeEnv } from './tools.ts'
 import { Config, createArchivePolicy, createLoopPolicy, readValue } from './config.ts'
 import { createConfigWriter, registerLoopCommands } from './commands.ts'
 import { FavoritesStore } from './favorites.ts'
-import { AutoArchiver, type AutoArchiveRegistry, type AutoArchiveScheduler, type AutoArchiveSessionSource } from './auto-archive.ts'
+import { AutoArchiver, type AutoArchiveRegistry, type AutoArchiveSessionSource } from './auto-archive.ts'
 import { registerBridgeRoutes, type SettingsRouteDeps } from './routes.ts'
+import { timerOf } from './scheduler.ts'
 
 /** 插件配置：循环自动中断 + 自动归档的开关与默认值（设置页表单与 /cot-loop 共用同一份）。 */
 export { Config }
@@ -28,8 +29,15 @@ export { Config }
 /** Plugin identity for cordis rows. */
 export const name = 'dsh-session-bridge'
 
-/** Services required before mounting. */
-export const inject = ['sessions', 'agents', 'sessionPersistence', 'workspaceRegistry', 'agentPresets', 'tools', 'timer']
+/**
+ * Services required before mounting.
+ *
+ * 这里**不要**再注入 `timer`：DSH 0.4.0-rc.1（cordis-plugin-timer 1.4）把该服务的
+ * id 改成 `std:timer`，cordis 的 inject 按 id 精确匹配 —— 写 `'timer'` 会让 fiber
+ * 永远 pending，插件整块不激活（工具/路由/UI 全消失，启动日志也不报错）。
+ * 定时器改走 `timerOf(ctx)` 的能力探测（见 scheduler.ts），新旧宿主都能用。
+ */
+export const inject = ['sessions', 'agents', 'sessionPersistence', 'workspaceRegistry', 'agentPresets', 'tools']
 
 /**
  * 本部署是否接受写回配置：有 `configEditor` 才能持久化（没有时设置页只展示、
@@ -73,7 +81,9 @@ export function apply(ctx: Context, config?: unknown): void {
       return agents.list().map((agent) => agent.id)
     },
   })
-  archiver.start(ctx as unknown as AutoArchiveScheduler)
+  // 定时器能力探测：ctx 上混入了 helper 就用它（随 fiber 释放），没有就回退全局定时器。
+  // 不再依赖 timer 服务的 id，见 inject 处的说明。
+  archiver.start(timerOf(ctx))
   // 写回配置的能力（与 /cot-loop 共用同一条 configEditor 路径）。
   const writeConfig = createConfigWriter(ctx)
   // 设置页的数据面：读走 volatile 引用（实时生效值），写走 configEditor。

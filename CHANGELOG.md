@@ -1,3 +1,41 @@
+# 0.9.2
+
+- **适配 DSH `0.4.0-rc.1`（构建基线抬到 `0.4.0-rc.1`，运行时下限仍是 `>=0.1.7-0`）。**
+  这一版有两处变更会让插件**在旧宿主上照常工作、在新宿主上静默失效**，两处都用特性探测修掉，
+  **不抬下限**（`0.1.7-0` 起的 harness 仍可安装）。
+
+- **`timer` 服务改名成 `std:timer` → 插件整块不激活（最隐蔽的一处）。** `cordis-plugin-timer@1.4.0`
+  （随 `0.4.0-rc.1` 发布）把服务 id 从 `timer` 改成 `std:timer`，而 cordis 的 `inject` 按服务 id
+  **精确匹配**。本插件 `inject` 里写着 `'timer'`，于是 fiber 永远停在 `pending`：profile 里 bundle 是
+  `enabled` + `installed`（`plugin_manager` 也报 `enabled: true`），但 `fiberPhase: "pending"` ——
+  16 个 `session_bridge_*` 工具、HTTP 路由、设置页、★ 收藏**全部不存在，而启动日志不报任何错**。
+  （实测证据：同一 profile 其余 282 行插件都是 `active`；最小复现里 `inject: ['timer']` 在
+  `std:timer` 注册前后都不触发 `apply`，换成 `inject: ['std:timer']` 立即触发。）
+  修复：**不再注入 timer 服务**，改由新增的 `src/scheduler.ts` 的 `timerOf(ctx)` 按能力取用 —— 上下文里
+  有 cordis 混入的 `ctx.setInterval` 等 helper（其存在与否与服务 id 无关，且随 fiber 释放）就用它，
+  缺失时回退全局定时器；插件本来就在 `ctx.effect` 里 dispose，两条路径都不泄漏。老宿主不受影响
+  （插件从未真正调用过 `ctx.timer`，只用过混入的 helper）。
+
+- **`Workspace.path` 移除 → 按 workspaceId / cwd 建会话拿不到目录。** `0.4.0-rc.1` 的 `Workspace`
+  不再带 `path`：记录本身不命名目录，目录改由 `defaultEnvironmentId` 指向的 environment 表达
+  （`workspaceRegistry.environments.mainDirectory(id)`）。原实现两处直接读 `ws.path`，在新宿主上
+  `resolveTargetCwd` 会返回 `undefined`（`session_bridge_create` / `send` 的 `workspaceId` 路径），
+  `workspaceByPath` 则永远匹配不到（新建会话落到“未分组”，结果里的 `workspaceId` 字段始终缺失）。
+  修复：新增 `workspaceDirectory(ctx, workspace)` —— **先读旧的 `path`、再读新的
+  `environments.mainDirectory(defaultEnvironmentId)`**，都拿不到返回 `undefined`（`mainDirectory` 对
+  未知 environment 会抛错，已就地 catch，不让异常冒泡进工具调用）；两处调用改用它。
+
+- **构建基线与运行中的 harness 对齐。** devDependency 的 14 个 `@deepseek-ai/dsh*` 抬到
+  `>=0.4.0-rc.1`，`cordis` → `@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/schemastery` → `3.21.0`
+  （`pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 同步补 `schemastery@3.21.0`）。peer 声明不变：
+  8 个 DSH peer 与 `engines.dsh` 仍是 `>=0.1.7-0`，`cordis: ^4.0.0-rc.7` / `schemastery: ^3.18.4`
+  均被新版本满足。`pnpm check:compat` 现在报 “type-checks against installed dsh 0.4.0-rc.1” 且产物
+  内联版本一致。
+
+- **回归守卫**：新增 `scripts/test-compat-shims.mjs`（已接入 `pnpm test`），钉住三件事 —— 定时器 helper
+  优先 / 全局兜底、workspace 目录的新旧两条来源（含 `mainDirectory` 抛错与空串），以及
+  **`src/index.ts` 的 `inject` 数组不得再出现 `'timer'`**（避免下次有人“顺手补回去”）。
+
 # 0.9.1
 
 - **适配 DSH `0.2.3-alpha.4`（构建基线抬到 `0.2.3-alpha.4`，运行时下限仍是 `>=0.1.7-0`）。**

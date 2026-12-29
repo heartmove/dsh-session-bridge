@@ -29,6 +29,7 @@ import { createBridgeSession, type BridgeSessionCaller, type CreatedBridgeSessio
 import type { LoopPolicy } from './config.ts'
 import type { BridgeRegistry } from './registry.ts'
 import { describeError } from './errors.ts'
+import { timerOf } from './scheduler.ts'
 
 export interface MonitorConfig {
   /** 目标主任务会话 id。 */
@@ -340,8 +341,8 @@ export class SessionMonitor {
 
   private ensureTimer(): void {
     if (this.timer !== undefined) return
-    const timer = this.ctx as unknown as { setInterval(fn: () => void, ms: number): unknown }
-    this.timer = timer.setInterval(() => {
+    // 定时器走能力探测：ctx 混入的 helper 优先（随 fiber 释放），缺失时回退全局定时器。
+    this.timer = timerOf(this.ctx).setInterval(() => {
       void this.tick().catch((error) => {
         this.stderr('[dsh-session-bridge] monitor tick error: ' + describeError(error))
       })
@@ -350,8 +351,7 @@ export class SessionMonitor {
 
   private disposeTimer(): void {
     if (this.timer === undefined) return
-    const ctx = this.ctx as unknown as { clearInterval(handle: unknown): void }
-    try { ctx.clearInterval(this.timer) } catch { /* noop */ }
+    try { timerOf(this.ctx).clearInterval(this.timer) } catch { /* noop */ }
     this.timer = undefined
   }
 
