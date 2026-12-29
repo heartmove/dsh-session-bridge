@@ -19,8 +19,9 @@ import { registerBridgeTools, type BridgeEnv } from './tools.ts'
 import { Config, createArchivePolicy, createLoopPolicy, readValue } from './config.ts'
 import { createConfigWriter, registerLoopCommands } from './commands.ts'
 import { FavoritesStore } from './favorites.ts'
-import { AutoArchiver, type AutoArchiveRegistry, type AutoArchiveScheduler, type AutoArchiveSessionSource } from './auto-archive.ts'
+import { AutoArchiver, type AutoArchiveRegistry, type AutoArchiveSessionSource } from './auto-archive.ts'
 import { registerBridgeRoutes, type SettingsRouteDeps } from './routes.ts'
+import { systemTimers } from './timers.ts'
 
 /** 插件配置：循环自动中断 + 自动归档的开关与默认值（设置页表单与 /cot-loop 共用同一份）。 */
 export { Config }
@@ -29,7 +30,7 @@ export { Config }
 export const name = 'dsh-session-bridge'
 
 /** Services required before mounting. */
-export const inject = ['sessions', 'agents', 'sessionPersistence', 'workspaceRegistry', 'agentPresets', 'tools', 'timer']
+export const inject = ['sessions', 'agents', 'sessionPersistence', 'workspaceRegistry', 'agentPresets', 'tools']
 
 /**
  * 本部署是否接受写回配置：有 `configEditor` 才能持久化（没有时设置页只展示、
@@ -73,7 +74,7 @@ export function apply(ctx: Context, config?: unknown): void {
       return agents.list().map((agent) => agent.id)
     },
   })
-  archiver.start(ctx as unknown as AutoArchiveScheduler)
+  archiver.start(systemTimers)
   // 写回配置的能力（与 /cot-loop 共用同一条 configEditor 路径）。
   const writeConfig = createConfigWriter(ctx)
   // 设置页的数据面：读走 volatile 引用（实时生效值），写走 configEditor。
@@ -92,7 +93,7 @@ export function apply(ctx: Context, config?: unknown): void {
   // 没有 webServer 时静默跳过。
   registerBridgeRoutes(ctx, { favorites, settings })
   // 监控循环会把任务转移到新会话，需要 registry 做桥侧登记（与工具共用同一条创建路径）。
-  const monitor = new SessionMonitor(ctx, registry, undefined, policy)
+  const monitor = new SessionMonitor(ctx, registry, undefined, policy, systemTimers)
   const env: BridgeEnv = { ctx, registry, monitor, policy, favorites, archive: archivePolicy }
   registerBridgeTools(env)
   // 斜杠命令 /cot-loop：与设置页共用同一份配置；commands 服务缺失时静默跳过。

@@ -272,6 +272,30 @@ volatile 字段仍是稳定引用——换 cordis/schemastery 版本后，`pnpm 
 `@deepseek-ai/cordis@4.2.0-alpha.3` / `@deepseek-ai/schemastery@3.20.0-alpha.3`，`check:compat` 的
 provenance 两条都 match（cordis 的 drift 提示消失）。
 
+### 0.4.0-rc.1：`timer` 服务改名、`Workspace.path` 移除（实例）
+
+这两处都按「能兼容就不抬下限」处理，**本次没有抬 `>=0.1.7-0`**：
+
+1. **Cordis timer 服务键从 `timer` 改成 `std:timer`，且新 timer API 只有返回 disposer 的
+   `interval` / `timeout`，没有 `clearInterval` / `clearTimeout`。** 静态 `inject` 只能写一个键：
+   - 写 `timer` → 0.4 上永远 `pending (waiting for service: timer)`，插件不激活；
+   - 写 `std:timer` → 旧宿主（0.1.7–0.3.x）上永远 pending，等于偷偷抬了下限。
+
+   所以**不要把 `inject` 改成 `std:timer`**，也不要依赖 `ctx.setInterval` / `ctx.setTimeout`。
+   本仓库的监控与自动归档统一走 `src/timers.ts` 的进程内 `systemTimers`（`globalThis.setInterval`
+   等，句柄 `unref()`，由既有 `ctx.effect` 在卸载时清除）；测试用 `TimerScheduler` 注入假定时器。
+   回归：`scripts/test-plugin-timers.mjs`、`scripts/test-monitor-loop.mjs`、`scripts/smoke-bundle.mjs`
+   （ctx 桩不提供任何 timer 方法，两次挂载后卸载并断言 interval / 延迟首轮 timeout 都被清除）。
+2. **`Workspace.path` 被移除。** 0.4 的 `Workspace` 只有 `defaultEnvironmentId`；目录用
+   `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 读取。
+   `src/core.ts` 的 `workspaceDirectory()` 做双路径读取（旧版仍读 `workspace.path`）；
+   `resolveTargetCwd` / `workspaceByPath` 已全部改用它。**不要再直接访问 `ws.path`。**
+   回归：`scripts/test-workspace-directory.mjs`；`pnpm check:compat` 对安装中的 0.4.0-rc.1 类型检查通过。
+
+实机验证：隔离 `DSH_HOME` 安装本包 tgz 并以 `0.4.0-rc.1` 启动 Web，日志无 pending / did not activate，
+认证后 `GET /session-bridge/settings` 返回 200。构建基线仍为 `0.2.3-alpha.4`（`check:compat` 会提示
+bundle 内联版本与运行中 0.4 的 drift，属预期）。
+
 ### 验证运行中的 harness（两处安装，都要验）
 
 **① 会话里正在跑的 harness**（全局 npm / scoop 安装，本例 `0.2.2-alpha.3`）——`pnpm check:compat`

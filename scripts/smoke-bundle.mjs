@@ -14,6 +14,7 @@
  * needed: the bundle is plain ESM JavaScript.
  */
 import assert from 'node:assert/strict'
+import { mock } from 'node:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -36,7 +37,11 @@ const tools = new Map()
 const archive = []
 const calls = []
 const routes = []
-const timers = { intervals: [], timeouts: [], cleared: [] }
+const disposers = []
+const intervals = mock.method(globalThis, 'setInterval')
+const timeouts = mock.method(globalThis, 'setTimeout')
+const clearedIntervals = mock.method(globalThis, 'clearInterval')
+const clearedTimeouts = mock.method(globalThis, 'clearTimeout')
 const ctx = {
   tools: { register: (tool) => { tools.set(tool.name, tool) } },
   workspaceRegistry: {
@@ -66,14 +71,18 @@ const ctx = {
     }
     callback(child)
   },
-  setInterval: (callback, ms) => { timers.intervals.push(ms); return 0 },
-  clearInterval: () => { timers.cleared.push('interval') },
-  setTimeout: (callback, ms) => { timers.timeouts.push(ms); return 0 },
-  clearTimeout: () => { timers.cleared.push('timeout') },
-  effect: () => {},
+  effect: (setup) => { disposers.push(setup()) },
 }
 
 assert.equal(typeof mod.apply, 'function', 'lib/index.js must export apply()')
+assert.ok(
+  Array.isArray(mod.inject) && !mod.inject.includes('timer') && !mod.inject.includes('std:timer'),
+  'the bundle must not wait on a version-specific timer service',
+)
+// DSH 0.4 no longer exposes timer helpers on ctx (and its timer service lost
+// clearInterval). The bundle must schedule its own timers on globalThis; the
+// stubbed ctx has no timer methods, and the mocks below also verify unmount
+// clears every interval and the delayed first archive pass.
 mod.apply(ctx)
 // BridgeRegistry.load() is fired without await; give it a tick so a failure surfaces here.
 await new Promise((done) => setTimeout(done, 50))
@@ -306,8 +315,18 @@ assert.equal(settingsPost.status, 200)
 assert.equal(settingsPost.json.ok, false, 'without configEditor the write must report failure')
 assert.ok(String(settingsPost.json.message).length > 0, 'the failure must carry a reason')
 
-assert.ok(timers.intervals.includes(3_600_000), 'auto-archive must schedule an hourly interval')
-assert.ok(timers.timeouts.includes(60_000), 'auto-archive must run a first pass shortly after startup')
+for (const dispose of disposers) dispose()
+const hourly = intervals.mock.calls.filter(call => call.arguments[1] === 3_600_000)
+const initial = timeouts.mock.calls.filter(call => call.arguments[1] === 60_000)
+assert.equal(hourly.length, 2, 'one hourly interval per mount')
+assert.equal(initial.length, 2, 'one initial archive pass per mount')
+for (const call of hourly) {
+  assert.ok(clearedIntervals.mock.calls.some(clear => clear.arguments[0] === call.result), 'unmount must cancel the archive interval')
+}
+for (const call of initial) {
+  assert.ok(clearedTimeouts.mock.calls.some(clear => clear.arguments[0] === call.result), 'unmount must cancel the pending archive pass')
+}
+mock.restoreAll()
 
 for (const marker of ['auto-archive', 'session-bridge/favorites', '/session-bridge/favorites', '/session-bridge/settings']) {
   assert.ok(bundleWithSwitch.includes(marker), 'the rebuilt bundle must inline favorites/auto-archive wiring: ' + marker)

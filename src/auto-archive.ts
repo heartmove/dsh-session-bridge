@@ -22,6 +22,7 @@ import { stat as statFile } from 'node:fs/promises'
 import type { ArchivePolicy } from './config.ts'
 import type { FavoritesStore } from './favorites.ts'
 import { describeError } from './errors.ts'
+import type { TimerScheduler } from './timers.ts'
 
 /** 一轮归档的间隔：1 小时（用户要求“每一小时执行一次”）。 */
 export const AUTO_ARCHIVE_INTERVAL_MS = 3_600_000
@@ -123,13 +124,8 @@ export interface AutoArchiveSelection {
   truncated: boolean
 }
 
-/** 定时器接口（由插件 ctx 或测试桩提供）。 */
-export interface AutoArchiveScheduler {
-  setInterval(callback: () => void, ms: number): unknown
-  clearInterval(handle: unknown): void
-  setTimeout?(callback: () => void, ms: number): unknown
-  clearTimeout?(handle: unknown): void
-}
+/** 定时器接口（由插件或测试桩提供）。 */
+export type AutoArchiveScheduler = TimerScheduler
 
 function increment(bag: Partial<Record<AutoArchiveSkipReason, number>>, reason: AutoArchiveSkipReason): void {
   bag[reason] = (bag[reason] ?? 0) + 1
