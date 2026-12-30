@@ -23,7 +23,16 @@ export interface TimerLike {
 /** 取宿主上的一个定时器方法；混入的 helper 依赖 this，所以要绑定回原宿主。 */
 function methodOf(host: unknown, name: string): ((...args: unknown[]) => unknown) | undefined {
   const bag = host as Record<string, unknown> | null | undefined
-  const candidate = bag?.[name]
+  let candidate: unknown
+  try {
+    candidate = bag?.[name]
+  } catch {
+    // cordis fiber 上下文代理对 inject 未声明的属性访问会抛错（而非返回 undefined）：
+    // 旧 timer 服务 id（cordis-plugin-timer ≤1.3.1，服务名仍为 "timer"）的宿主上，
+    // 探测 ctx.setInterval 等混入 helper 即属此列。按「没有」处理，回退全局定时器——
+    // 与 timerOf 注释的承诺一致；混入可解析的新宿主仍优先用宿主定时器。
+    return undefined
+  }
   return typeof candidate === 'function' ? (candidate as (...args: unknown[]) => unknown).bind(host) : undefined
 }
 
