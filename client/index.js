@@ -377,16 +377,22 @@ window.__ModuleLoader__.load({
     const labelStyle = { fontSize: 14, fontWeight: 500, color: 'var(--dsw-alias-label-primary, inherit)' }
     const hintStyle = { fontSize: 12, color: 'var(--dsw-alias-label-secondary, inherit)' }
 
-    function buttonStyle(primary) {
+    function buttonStyle(primary, disabled = false) {
       return {
         minHeight: 30,
         padding: '4px 14px',
         borderRadius: 8,
-        cursor: 'pointer',
+        cursor: disabled ? 'not-allowed' : 'pointer',
         font: 'inherit',
-        border: '1px solid ' + (primary ? 'transparent' : 'var(--dsw-alias-border-l2, rgba(128,128,128,.4))'),
-        background: primary ? 'var(--dsw-alias-brand-primary, #247bbf)' : 'transparent',
-        color: primary ? '#fff' : 'var(--dsw-alias-label-primary, inherit)',
+        border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.4))',
+        background: primary ? 'var(--dsw-alias-label-primary, #222)' : 'transparent',
+        color: primary ? 'var(--dsw-alias-bg-base, #fff)' : 'var(--dsw-alias-label-primary, inherit)',
+        ...(primary && { fontWeight: 500 }),
+        ...(disabled && {
+          background: 'var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.1))',
+          color: 'var(--dsw-alias-label-secondary, inherit)',
+          opacity: 1,
+        }),
       }
     }
 
@@ -569,7 +575,7 @@ window.__ModuleLoader__.load({
               key: 'save',
               type: 'button',
               disabled,
-              style: buttonStyle(true),
+              style: buttonStyle(true, disabled),
               onClick: () => { void save(t) },
             }, state.status === 'saving' ? t('saving') : t('save')),
             state.error === undefined
